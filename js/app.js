@@ -46,7 +46,7 @@ const App = (() => {
       const r = roster[$("#lgClass").value];
       const nos = r ? Object.keys(r).map(Number).sort((a, b) => a - b) : Array.from({ length: CFG.STUDENTS_PER_CLASS }, (_, i) => i + 1);
       $("#lgNo").innerHTML = nos.map((n) => `<option value="${n}">${pad(n)}</option>`).join("");
-      $("#lgHint").textContent = r ? `비밀번호를 넣어요. 처음 비밀번호는 ${CFG.STUDENT_DEFAULT_PW}이에요.` : (Store.mode === "local" ? "체험 모드: 명단이 아직 없어서 비밀번호 없이 들어가요." : "아직 이 반 명단이 없어요. 비밀번호 없이 들어가요.");
+      $("#lgHint").textContent = "내 반과 번호를 고르고 '등반 시작'을 눌러요.";
     };
     $("#lgClass").onchange = fillNo; fillNo();
     const last = JSON.parse(localStorage.getItem("ascent_last") || "null");
@@ -59,15 +59,10 @@ const App = (() => {
   async function login(guest) {
     const msg = $("#lgMsg"); msg.textContent = "";
     if (guest) { A.user = { cls: "손님", no: 0, label: "손님", guest: true }; A.profile = {}; return openMenu(); }
-    const cls = $("#lgClass").value, no = +$("#lgNo").value, pw = $("#lgPw").value;
-    const rec = await Store.get(`roster/${cls}/${pad(no)}`);
-    if (rec && rec.h) {
-      const h = await sha256(`ascent:${cls}:${no}:${pw}`);
-      if (h !== rec.h) { msg.textContent = "비밀번호가 맞지 않아요. 선생님께 물어보세요."; $("#lgPw").select(); return; }
-    }
+    const cls = $("#lgClass").value, no = +$("#lgNo").value;   // 반·번호만 고르면 들어가요 (비밀번호 없음)
+    if (!cls || !no) { msg.textContent = "반과 번호를 골라요."; return; }
     A.user = { cls, no, label: `${cls.split("-")[1] || cls}반 ${pad(no)}`, guest: false };
     localStorage.setItem("ascent_last", JSON.stringify({ cls, no }));
-    $("#lgPw").value = "";
     A.profile = (await Store.get(`profile/${uPath(A.user)}`)) || {};
     openMenu();
   }
@@ -105,7 +100,8 @@ const App = (() => {
     if (A.resume) $("#btnResume").querySelector("small").textContent = `${World.heightM(A.resume.y + CFG.PLAYER_H)}m 지점 · 벌칙 ${(A.resume.penalties || []).length}개`;
     $("#btnSolo").disabled = u.guest; $("#btnMulti").disabled = u.guest || !A.settings.multi;
     $("#btnMulti").querySelector("small").textContent = A.settings.multi ? "반 전체 입장 · 4명씩 자동 팀" : "선생님이 대전을 꺼 두었어요";
-    $("#btnPw").hidden = u.guest || !(await Store.get(`roster/${u.cls}/${pad(u.no)}`));
+    $("#btnPw").hidden = true;
+    watchClassMatch();
     A.show("menu");
   }
 
@@ -121,6 +117,18 @@ const App = (() => {
   }
 
   // ---------------- 대전 ----------------
+  // 선생님이 반 대전을 열면 메뉴에 있던 학생은 저절로 반 대기실로 들어가요
+  let menuMatchOff = null;
+  function watchClassMatch() {
+    if (menuMatchOff) { menuMatchOff(); menuMatchOff = null; }
+    const u = A.user; if (!u || u.guest || !A.settings.multi) return;
+    menuMatchOff = Store.on(`lobbies/${u.cls}/meta`, (m) => {
+      const live = m && (m.status === "open" || m.status === "play");
+      $("#btnMulti").querySelector("small").textContent = live ? "● 선생님이 반 대전을 열었어요 — 눌러서 입장" : "반 전체 입장 · 4명씩 자동 팀";
+      $("#btnMulti").classList.toggle("live", !!live);
+      if (live && document.body.dataset.screen === "menu" && !Game.state && !A.room && !A.skipAutoJoin) joinClass();
+    });
+  }
   // 반 대전: 방 번호 없이 반 전체가 들어오고, 선생님 화면이 4명씩 팀(= 팀 방)을 자동으로 배정
   let classOffs = [];
   function leaveClass() { classOffs.forEach((f) => f()); classOffs = []; }
@@ -337,7 +345,7 @@ const App = (() => {
   // ---------------- 연결 ----------------
   function wire() {
     $("#btnLogin").onclick = () => login(false);
-    $("#lgPw").onkeydown = (e) => { if (e.key === "Enter") login(false); };
+    $("#lgNo").onkeydown = (e) => { if (e.key === "Enter") login(false); };
     $("#btnGuest").onclick = () => login(true);
     $("#btnSolo").onclick = async () => {
       if (A.resume && !(await confirmBox("이어하던 기록이 있어요. 새로 시작하면 이어하기 기록이 사라져요. 새로 시작할까요?"))) return;
@@ -345,7 +353,7 @@ const App = (() => {
       begin("solo");
     };
     $("#btnResume").onclick = () => begin("solo", { resume: A.resume });
-    $("#btnMulti").onclick = joinClass;
+    $("#btnMulti").onclick = () => { A.skipAutoJoin = false; joinClass(); };
     $("#btnPw").onclick = changePw;
     document.querySelectorAll("[data-bots]").forEach((b) => (b.onclick = () => {
       const me = { pid: "me", label: A.user.guest ? "나" : A.user.label };
@@ -362,7 +370,7 @@ const App = (() => {
     $("#btnBook").onclick = openBook;
     $("#btnPrefs").onclick = openPrefs;
     $("#btnLogout").onclick = () => { A.user = null; initTitle(); };
-    document.querySelectorAll("[data-back]").forEach((b) => (b.onclick = () => { if (b.dataset.back === "menu") { leaveRoom(); leaveClass(); A.user ? openMenu() : initTitle(); } else A.show(b.dataset.back); }));
+    document.querySelectorAll("[data-back]").forEach((b) => (b.onclick = () => { if (b.dataset.back === "menu") { if (["join", "lobby"].includes(document.body.dataset.screen)) A.skipAutoJoin = true; leaveRoom(); leaveClass(); A.user ? openMenu() : initTitle(); } else A.show(b.dataset.back); }));
     $("#btnPause").onclick = () => Game.togglePause();
     $("#btnPContinue").onclick = () => Game.togglePause(false);
     $("#btnPEnd").onclick = () => { $("#pause").hidden = true; const G = Game.state; if (G) { G.paused = false; Game.end("quit"); } };

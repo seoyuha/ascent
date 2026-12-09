@@ -339,16 +339,16 @@
     const r = (await Store.get(`roster/${cls}`)) || {};
     const nos = Object.keys(r).sort();
     if (fresh) {
-      $("#roList").innerHTML = `<p>${esc(cls)} ${fresh.length}명 명단을 만들었어요. 처음 비밀번호는 모두 <b>${CFG.STUDENT_DEFAULT_PW}</b>이에요. 학생이 메뉴의 '비밀번호 바꾸기'에서 바꿀 수 있어요.</p>`;
+      $("#roList").innerHTML = `<p>${esc(cls)} 1~${fresh.length}번 명단을 만들었어요. 학생은 반·번호만 고르면 들어와요.</p>`;
       return;
     }
-    $("#roList").innerHTML = nos.length ? `<p>${nos.length}명 등록됨</p><div class="row">${nos.map((no) => `<button class="ghost" data-reset="${no}" title="이 학생 비밀번호를 ${CFG.STUDENT_DEFAULT_PW}으로 되돌리기">${no}번 🔑</button>`).join("")}</div><p class="muted">🔑 = 비밀번호를 ${CFG.STUDENT_DEFAULT_PW}으로 되돌려요 (잊어버린 학생용)</p>` : `<p class="muted">아직 명단이 없어요. 명단이 없으면 학생은 비밀번호 없이 들어와요.</p>`;
+    $("#roList").innerHTML = nos.length ? `<p>${nos.length}명 등록됨 (1~${nos.length}번)</p>` : `<p class="muted">아직 명단이 없어요. 명단이 없으면 번호 1~${CFG.STUDENTS_PER_CLASS}번이 보여요.</p>`;
   }
   const newPw = () => CFG.STUDENT_DEFAULT_PW;   // 처음 비밀번호는 모두 0000 (학생이 메뉴에서 바꿀 수 있어요)
   async function makeRoster() {
     const cls = $("#roClass").value, n = Math.max(1, Math.min(40, +$("#roCount").value || 25));
     const exist = (await Store.get(`roster/${cls}`)) || {};
-    if (Object.keys(exist).length && !(await confirm2(`${cls} 명단이 이미 있어요. 모든 학생 비밀번호를 ${CFG.STUDENT_DEFAULT_PW}으로 되돌릴까요?`))) return;
+    if (Object.keys(exist).length && !(await confirm2(`${cls} 명단이 이미 있어요. 새 인원으로 다시 만들까요?`))) return;
     const fresh = [], data = {};
     for (let no = 1; no <= n; no++) { const pw = newPw(); fresh.push([no, pw]); data[pad(no)] = { h: await sha256(`ascent:${cls}:${no}:${pw}`), t: Date.now() }; }
     await Store.set(`roster/${cls}`, data);

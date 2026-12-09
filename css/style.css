@@ -194,3 +194,6 @@ body[data-screen="result"].victory #app { background: linear-gradient(rgba(10,8,
 .joinwait { margin: 14px 0; padding: 16px 18px; border-radius: 10px; background: rgba(242,193,78,.08); border: 1px solid rgba(242,193,78,.35); }
 .joinwait b { font-size: 1.2em; color: #f2c14e; }
 .joinwait p { margin: 6px 0 0; }
+
+.mode.live { box-shadow: 0 0 0 3px #f2c14e, 0 0 18px rgba(242,193,78,.6); }
+.mode.live small { color: #f2c14e; font-weight: 700; }

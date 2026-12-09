@@ -19,7 +19,7 @@ const Store = (() => {
 
   function configured() {
     const c = window.FIREBASE_CONFIG;
-    return !!(c && c.apiKey && c.databaseURL && !/x{4}|여기/.test(c.apiKey + c.databaseURL));
+    return !!(c && c.databaseURL && !/x{4}|여기/.test((c.apiKey || "") + c.databaseURL));   // 실시간 DB만 쓰니 주소만 있으면 돼요
   }
   function loadScript(src) {
     return new Promise((res, rej) => {
