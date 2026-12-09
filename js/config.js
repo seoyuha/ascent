@@ -41,6 +41,7 @@ const CFG = {
   ATTACK_WARN_MS: 1000,
   HIT_PROTECT_MS: 10000,
   MAX_PLAYERS: 4,
+  STUDENT_DEFAULT_PW: "0000",   // 학생 처음 비밀번호
   TROUBLE_INTERVAL: 45, TROUBLE_CAP: 2, TROUBLE_QUIZ_DELAY: 12, TROUBLE_HIT_COOLDOWN: 5,
   TROUBLE_FIRST: 8,                                         // 시작하고 첫 방해물까지 (초)
   TROUBLE_REGION_SPEED: [0.7, 0.65, 0.6, 0.55, 0.5, 0.45, 0.4, 0.35], // 지역별 등장 간격 배율 (뒤로 갈수록 자주)

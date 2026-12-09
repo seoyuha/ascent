@@ -190,3 +190,7 @@ body[data-screen="result"].victory #app { background: linear-gradient(rgba(10,8,
 .bag button img { width: 32px; height: 32px; image-rendering: pixelated; }
 .bag button small { position: absolute; left: 3px; top: 1px; font-size: 10px; color: #f3dc9a; }
 .bag #bagState { position: absolute; bottom: 50px; left: 50%; transform: translateX(-50%); white-space: nowrap; font: bold 13px sans-serif; color: #bfe9ff; text-shadow: 0 1px 2px #000; }
+/* 반 대전 입장 대기 */
+.joinwait { margin: 14px 0; padding: 16px 18px; border-radius: 10px; background: rgba(242,193,78,.08); border: 1px solid rgba(242,193,78,.35); }
+.joinwait b { font-size: 1.2em; color: #f2c14e; }
+.joinwait p { margin: 6px 0 0; }

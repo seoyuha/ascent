@@ -35,7 +35,7 @@
   }
   function fillClasses() {
     const opts = (settings.classes || CFG.CLASSES).map((c) => `<option>${esc(c)}</option>`).join("");
-    ["#rpClass", "#roClass"].forEach((s) => ($(s).innerHTML = opts));
+    ["#rpClass", "#roClass", "#rmClass"].forEach((s) => ($(s).innerHTML = opts));
     $("#roClasses").value = (settings.classes || CFG.CLASSES).join(", ");
   }
   async function summary() {
@@ -53,23 +53,116 @@
   function show(p) {
     document.querySelectorAll("#tNav button").forEach((b) => b.classList.toggle("on", b.dataset.p === p));
     document.querySelectorAll(".tpane").forEach((x) => (x.hidden = x.dataset.pane !== p));
-    ({ room: drawRooms, report: drawReport, bank: drawBank, settings: drawSettings, roster: drawRoster })[p]();
+    ({ room: () => { const c = lobbyCls || localStorage.getItem("ascent_lobby") || $("#rmClass").value; if (c) watchLobby(c); }, report: drawReport, bank: drawBank, settings: drawSettings, roster: drawRoster })[p]();
   }
 
-  // ---------------- 대전 방 ----------------
-  async function newRoom() {
-    let code;
-    for (let i = 0; i < 20; i++) { code = String(1000 + Math.floor(Math.random() * 9000)); if (!(await Store.get(`rooms/${code}/meta`))) break; }
-    await Store.set(`rooms/${code}/meta`, { status: "lobby", map:CFG.MAP_VERSION, created: Date.now(), timeMin: +$("#rmTime").value });
-    const mine = JSON.parse(localStorage.getItem("ascent_rooms") || "[]"); mine.unshift(code);
-    localStorage.setItem("ascent_rooms", JSON.stringify(mine.slice(0, 8)));
-    drawRooms();
+  // ---------------- 반 대전 (방 번호 없이 반 전체 입장 → 4명씩 자동 팀) ----------------
+  // lobbies/{반}/meta { status: open|play|closed, timeMin, map, created, startAt, auto }
+  // lobbies/{반}/players/{pid} { label, no, t, team }   team = 팀 방 번호 "{반}-{n}" (rooms/{team} 에 그대로 경기)
+  let lobbyOff = null, lobbyCls = null, lobbyData = null, assigning = false;
+  const TEAM = CFG.MAX_PLAYERS || 4;
+  const teamCode = (cls, n) => `${cls}-${n}`;
+  const teamNo = (code) => +String(code).split("-").pop();
+  function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  async function openLobby() {
+    const cls = $("#rmClass").value, base = `lobbies/${cls}`;
+    const old = await Store.get(base + "/meta");
+    if (old && old.status !== "closed" && !(await confirm2(`${cls} 반 대전이 이미 열려 있어요. 처음부터 새로 열까요? (지금 팀은 모두 끝나요)`))) { watchLobby(cls); return; }
+    if (old) await closeLobby(cls, true);
+    await Store.set(base, { meta: { status: "open", map: CFG.MAP_VERSION, created: Date.now(), timeMin: +$("#rmTime").value, auto: false } });
+    localStorage.setItem("ascent_lobby", cls);
+    watchLobby(cls);
   }
-  function drawRooms() {
+  async function closeLobby(cls, silent) {
+    const base = `lobbies/${cls}`, d = (await Store.get(base)) || {};
+    const teams = [...new Set(Object.values(d.players || {}).map((p) => p.team).filter(Boolean))];
+    for (const code of teams) { await Store.update(`rooms/${code}/meta`, { status: "ended" }); }
+    await Store.update(base + "/meta", { status: "closed" });
+    if (!silent) watchLobby(cls);
+  }
+  function watchLobby(cls) {
+    if (lobbyOff) lobbyOff();
+    lobbyCls = cls; $("#rmClass").value = cls;
+    lobbyOff = Store.on(`lobbies/${cls}`, (d) => { lobbyData = d || {}; drawLobby(); autoAssign(); });
+  }
+  // 팀 자동 배정: 처음엔 모두 섞어 4명 이하로 고르게, 이후 들어온 학생은 4명이 안 찬 팀(가장 적은 팀)부터, 다 찼으면 새 팀
+  function plan(players, fresh) {
+    const ids = Object.keys(players);
+    if (fresh) {
+      const order = shuffle(ids.slice()), nTeams = Math.max(1, Math.ceil(order.length / TEAM)), out = {};
+      order.forEach((id, i) => (out[id] = i % nTeams + 1));
+      return out;
+    }
+    const count = {};
+    for (const p of Object.values(players)) if (p.team) count[teamNo(p.team)] = (count[teamNo(p.team)] || 0) + 1;
+    const out = {};
+    for (const id of ids.filter((k) => !players[k].team).sort((a, b) => (players[a].t || 0) - (players[b].t || 0))) {
+      const open = Object.keys(count).map(Number).filter((n) => count[n] < TEAM).sort((a, b) => count[a] - count[b] || a - b);
+      const n = open.length ? open[0] : (Math.max(0, ...Object.keys(count).map(Number)) + 1);
+      out[id] = n; count[n] = (count[n] || 0) + 1;
+    }
+    return out;
+  }
+  async function applyPlan(cls, map) {
+    const m = lobbyData.meta || {}, playing = m.status === "play";
+    for (const [id, n] of Object.entries(map)) {
+      const code = teamCode(cls, n), rm = await Store.get(`rooms/${code}/meta`);
+      if (!rm || rm.status === "ended") {
+        await Store.remove(`rooms/${code}`);
+        await Store.set(`rooms/${code}/meta`, { status: playing ? "play" : "lobby", map: CFG.MAP_VERSION, created: Date.now(), timeMin: m.timeMin || 0, startAt: playing ? Store.now() : null, team: n, cls });
+      }
+      await Store.update(`lobbies/${cls}/players/${id}`, { team: code });
+    }
+  }
+  async function makeTeams() {
+    const cls = lobbyCls, ps = (lobbyData && lobbyData.players) || {};
+    if (!Object.keys(ps).length) return;
+    assigning = true;
+    try {
+      const old = [...new Set(Object.values(ps).map((p) => p.team).filter(Boolean))];
+      for (const code of old) await Store.remove(`rooms/${code}`);
+      for (const id of Object.keys(ps)) await Store.update(`lobbies/${cls}/players/${id}`, { team: null });
+      await applyPlan(cls, plan(ps, true));
+      await Store.update(`lobbies/${cls}/meta`, { auto: true });
+    } finally { assigning = false; }
+  }
+  async function autoAssign() {
+    const m = lobbyData && lobbyData.meta; if (!m || !m.auto || m.status === "closed" || assigning) return;
+    const ps = lobbyData.players || {}; if (!Object.values(ps).some((p) => !p.team)) return;
+    assigning = true;
+    try { await applyPlan(lobbyCls, plan(ps, false)); } finally { assigning = false; }
+  }
+  async function lobbyAct(act) {
+    const cls = lobbyCls, base = `lobbies/${cls}`, teams = [...new Set(Object.values((lobbyData && lobbyData.players) || {}).map((p) => p.team).filter(Boolean))];
+    if (act === "teams") return makeTeams();
+    if (act === "close") return closeLobby(cls);
+    if (act === "play") { const now = Store.now(); for (const c of teams) { const rm = await Store.get(`rooms/${c}/meta`); await Store.update(`rooms/${c}/meta`, { status: "play", startAt: rm && rm.status === "paused" && rm.startAt ? rm.startAt : now }); } await Store.update(base + "/meta", { status: "play", startAt: now }); }
+    if (act === "paused") { for (const c of teams) await Store.update(`rooms/${c}/meta`, { status: "paused" }); }
+    if (act === "again") { for (const c of teams) { await Store.remove(`rooms/${c}/winner`); await Store.remove(`rooms/${c}/attacks`); await Store.remove(`rooms/${c}/players`); await Store.update(`rooms/${c}/meta`, { status: "lobby", startAt: null, map: CFG.MAP_VERSION }); } await Store.update(base + "/meta", { status: "open", startAt: null }); }
+    if (act === "kick") {}
+  }
+  function drawLobby() {
+    const box = $("#rmLobby"), d = lobbyData || {}, m = d.meta;
+    if (!m || m.status === "closed") { box.innerHTML = m ? `<p class="muted">${esc(lobbyCls)} 반 대전이 닫혀 있어요.</p>` : ""; drawRooms([]); return; }
+    const ps = Object.entries(d.players || {}).sort((a, b) => (a[1].no || 0) - (b[1].no || 0));
+    const teams = {};
+    ps.forEach(([id, p]) => { if (p.team) (teams[p.team] = teams[p.team] || []).push(p); });
+    const waiting = ps.filter(([, p]) => !p.team);
+    const st = { open: "입장 중", play: "경기 중" }[m.status] || m.status;
+    box.innerHTML = `<div class="tpane" style="margin:10px 0"><div class="row" style="margin:0"><h3 style="margin:0">${esc(lobbyCls)} 반 대전</h3><span class="tag">${st}</span>
+      <span class="muted">입장 ${ps.length}명 · 팀 ${Object.keys(teams).length}개 · 제한 ${m.timeMin ? m.timeMin + "분" : "없음"}${m.auto ? " · 늦게 온 학생 자동 배정 켜짐" : ""}</span></div>
+      <p>${ps.map(([, p]) => `<span class="tag" style="margin:2px;${p.team ? "" : "opacity:.6"}">${esc(p.label)}${p.team ? " · " + teamNo(p.team) + "팀" : ""}</span>`).join("") || '<span class="muted">학생들이 \'대전 참가\'를 누르면 여기에 나타나요.</span>'}</p>
+      ${waiting.length && m.auto ? `<p class="muted">배정 중: ${waiting.length}명</p>` : ""}
+      <div class="row"><button class="${m.auto ? "ghost" : "primary"}" data-lb="teams" ${ps.length ? "" : "disabled"}>${m.auto ? "팀 다시 섞기" : "👥 팀 자동 배정 (4명씩)"}</button>
+        ${m.auto ? `<button class="primary" data-lb="play">▶ 모든 팀 출발</button><button class="ghost" data-lb="paused">⏸ 모두 멈춤</button><button class="ghost" data-lb="again">한 판 더 (같은 팀)</button>` : ""}
+        <button class="link" data-lb="close">반 대전 닫기</button></div></div>`;
+    drawRooms(Object.keys(teams).sort((a, b) => teamNo(a) - teamNo(b)));
+  }
+  function drawRooms(codes) {
     roomOffs.forEach((f) => f()); roomOffs = [];
-    const codes = JSON.parse(localStorage.getItem("ascent_rooms") || "[]");
+    codes = codes || [];
     const box = $("#rmList");
-    box.innerHTML = codes.length ? "" : `<p class="muted">아직 연 방이 없어요.</p>`;
+    box.innerHTML = "";
     codes.forEach((code) => {
       const div = document.createElement("div");
       div.className = "tpane"; div.style.margin = "10px 0";
@@ -80,13 +173,13 @@
         const st = { lobby: "대기 중", play: "진행 중", paused: "멈춤", ended: "끝남" }[m.status];
         const left = m.startAt && m.timeMin ? Math.max(0, m.startAt + m.timeMin * 60000 - Store.now()) : null;
         const rk = Net_rank(r.players, r.winner);
-        div.innerHTML = `<div class="row" style="margin:0"><h3 style="margin:0">방 <span style="font-size:1.6em;letter-spacing:.15em;color:var(--gold)">${code}</span></h3>
+        div.innerHTML = `<div class="row" style="margin:0"><h3 style="margin:0"><span style="font-size:1.4em;color:var(--gold)">${teamNo(code)}팀</span></h3>
           <span class="tag">${st}</span><span class="muted">${ps.length}/4명 · 제한 ${m.timeMin ? m.timeMin + "분" : "없음"}${left !== null && m.status === "play" ? ` · 남은 ${Math.floor(left / 60000)}:${pad(Math.floor(left / 1000) % 60)}` : ""}${r.winner ? ` · 🏆 ${esc(r.winner.label)} 정상!` : ""}</span></div>
           <table class="tbl"><tr><th>순위</th><th>학생</th><th>높이</th><th>최고</th><th>영어</th></tr>${rk.map((p, i) => `<tr><td>${p.win ? "🏆" : pad(i + 1)}</td><td style="color:${p.color}">${esc(p.label)}</td><td>${r.players[p.pid] && r.players[p.pid].y != null ? Math.max(0, Math.floor((CFG.WORLD_H - r.players[p.pid].y - CFG.PLAYER_H) / CFG.PX_PER_M)) + "m" : "-"}</td><td>${p.best}m</td><td>${p.correct}/${p.asked}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">학생을 기다리는 중…</td></tr>`}</table>
           <div class="row">${m.status === "lobby" ? `<button class="primary" data-act="play" data-code="${code}" ${ps.length ? "" : "disabled"}>▶ 모두 출발</button>` : ""}
             ${m.status === "play" ? `<button class="ghost" data-act="paused" data-code="${code}">⏸ 잠시 멈춤</button>` : ""}${m.status === "paused" ? `<button class="primary" data-act="play" data-code="${code}">▶ 다시 시작</button>` : ""}
             ${m.status !== "ended" ? `<button class="ghost" data-act="ended" data-code="${code}">■ 끝내기</button>` : `<button class="ghost" data-act="again" data-code="${code}">한 판 더 (대기실로)</button>`}
-            <button class="link" data-act="delete" data-code="${code}">이 방 지우기</button></div>`;
+            </div>`;
       }));
     });
   }
@@ -246,17 +339,16 @@
     const r = (await Store.get(`roster/${cls}`)) || {};
     const nos = Object.keys(r).sort();
     if (fresh) {
-      $("#roList").innerHTML = `<div class="printable"><h3>${esc(cls)} 영어 점프왕 비밀번호 (발급 ${new Date().toLocaleDateString()})</h3><div class="pwlist">${fresh.map(([no, pw]) => `<div>${pad(no)}번 : <b>${pw}</b></div>`).join("")}</div></div>
-        <div class="row"><button class="primary" onclick="window.print()">인쇄</button><span class="muted">이 화면을 벗어나면 비밀번호를 다시 볼 수 없어요.</span></div>`;
+      $("#roList").innerHTML = `<p>${esc(cls)} ${fresh.length}명 명단을 만들었어요. 처음 비밀번호는 모두 <b>${CFG.STUDENT_DEFAULT_PW}</b>이에요. 학생이 메뉴의 '비밀번호 바꾸기'에서 바꿀 수 있어요.</p>`;
       return;
     }
-    $("#roList").innerHTML = nos.length ? `<p>${nos.length}명 등록됨</p><div class="row">${nos.map((no) => `<button class="ghost" data-reset="${no}" title="이 학생 비밀번호 다시 발급">${no}번 🔑</button>`).join("")}</div>` : `<p class="muted">아직 명단이 없어요. 명단이 없으면 학생은 비밀번호 없이 들어와요.</p>`;
+    $("#roList").innerHTML = nos.length ? `<p>${nos.length}명 등록됨</p><div class="row">${nos.map((no) => `<button class="ghost" data-reset="${no}" title="이 학생 비밀번호를 ${CFG.STUDENT_DEFAULT_PW}으로 되돌리기">${no}번 🔑</button>`).join("")}</div><p class="muted">🔑 = 비밀번호를 ${CFG.STUDENT_DEFAULT_PW}으로 되돌려요 (잊어버린 학생용)</p>` : `<p class="muted">아직 명단이 없어요. 명단이 없으면 학생은 비밀번호 없이 들어와요.</p>`;
   }
-  const newPw = () => String(Math.floor(1000 + Math.random() * 9000));
+  const newPw = () => CFG.STUDENT_DEFAULT_PW;   // 처음 비밀번호는 모두 0000 (학생이 메뉴에서 바꿀 수 있어요)
   async function makeRoster() {
     const cls = $("#roClass").value, n = Math.max(1, Math.min(40, +$("#roCount").value || 25));
     const exist = (await Store.get(`roster/${cls}`)) || {};
-    if (Object.keys(exist).length && !(await confirm2(`${cls} 명단이 이미 있어요. 모든 학생 비밀번호를 새로 만들까요?`))) return;
+    if (Object.keys(exist).length && !(await confirm2(`${cls} 명단이 이미 있어요. 모든 학생 비밀번호를 ${CFG.STUDENT_DEFAULT_PW}으로 되돌릴까요?`))) return;
     const fresh = [], data = {};
     for (let no = 1; no <= n; no++) { const pw = newPw(); fresh.push([no, pw]); data[pad(no)] = { h: await sha256(`ascent:${cls}:${no}:${pw}`), t: Date.now() }; }
     await Store.set(`roster/${cls}`, data);
@@ -265,7 +357,7 @@
   async function resetOne(no) {
     const cls = $("#roClass").value, pw = newPw();
     await Store.set(`roster/${cls}/${no}`, { h: await sha256(`ascent:${cls}:${+no}:${pw}`), t: Date.now() });
-    alert2(`${cls} ${no}번 새 비밀번호: ${pw}`);
+    alert2(`${cls} ${no}번 비밀번호를 ${pw}으로 되돌렸어요.`);
   }
   function confirm2(text) { return new Promise((res) => { const m = $("#modal"); m.innerHTML = `<div class="mcard"><p>${esc(text)}</p><div class="row"><button class="ghost" id="cN">아니요</button><button class="primary" id="cY">네</button></div></div>`; m.hidden = false; $("#cN").onclick = () => { m.hidden = true; res(false); }; $("#cY").onclick = () => { m.hidden = true; res(true); }; }); }
   function alert2(text) { const m = $("#modal"); m.innerHTML = `<div class="mcard"><p style="font-size:1.3em">${esc(text)}</p><button class="primary" id="aOk">확인</button></div>`; m.hidden = false; $("#aOk").onclick = () => (m.hidden = true); }
@@ -274,10 +366,11 @@
   function wire() {
     $("#tGo").onclick = login; $("#tPw").onkeydown = (e) => { if (e.key === "Enter") login(); };
     $("#tNav").onclick = (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.p); };
-    $("#rmNew").onclick = newRoom;
+    $("#rmOpen").onclick = openLobby;
+    $("#rmClass").onchange = () => watchLobby($("#rmClass").value);
+    $("#rmLobby").onclick = (e) => { const b = e.target.closest("button[data-lb]"); if (b) lobbyAct(b.dataset.lb); };
     $("#rmList").onclick = (e) => {
       const b = e.target.closest("button"); if (!b) return;
-      if (b.dataset.forget) { const l = JSON.parse(localStorage.getItem("ascent_rooms") || "[]").filter((c) => c !== b.dataset.forget); localStorage.setItem("ascent_rooms", JSON.stringify(l)); drawRooms(); }
       if (b.dataset.act) roomAct(b.dataset.code, b.dataset.act);
     };
     ["#rpClass", "#rpMode", "#rpDay"].forEach((s) => ($(s).onchange = drawReport));

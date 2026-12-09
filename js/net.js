@@ -1,6 +1,6 @@
 /* =========================================================
    net.js — 2~4인 대전 (설계서 5쪽)
-   · 교사가 연 방에 방 번호로 들어가는 방식 (Firebase 또는 같은 기기 체험 모드)
+   · 반 대전: 선생님이 반 대전을 열면 반 전체가 입장 → 선생님 화면이 4명씩 팀 방(rooms/{반}-{n})을 자동 배정
    · 연습 로봇과 대전: 인터넷 없이 로봇 1~3명과 바로 겨루기
    데이터: rooms/{code}/meta     { status: lobby|play|ended, startAt, timeMin, created }
            rooms/{code}/players/{pid} { label, cls, no, color, x, y, anim, face, best, asked, correct, done, t }
@@ -25,7 +25,7 @@ const Net = (() => {
         const others = Object.keys(ps).filter((k) => k !== pid && ps[k].label !== me.label);
         if (others.length >= CFG.MAX_PLAYERS) throw new Error("방이 가득 찼어요 (최대 4명).");
         const used = Object.values(ps).map((p) => p.color);
-        me.color = COLORS.find((c) => !used.includes(c)) || COLORS[0];
+        me.color = me.colorIdx != null ? COLORS[me.colorIdx % COLORS.length] : (COLORS.find((c) => !used.includes(c)) || COLORS[0]);
         await Store.set(`rooms/${code}/players/${pid}`, { label: me.label, cls: me.cls, no: me.no, color: me.color, x: CFG.W / 2, y: CFG.WORLD_H - 30, best: 0, asked: 0, correct: 0, t: Date.now() });
         Store.onDisconnectRemove(`rooms/${code}/players/${pid}`);
         this.offs.push(Store.on(`rooms/${code}/meta`, (m) => { this.meta = m || {}; this.onMeta && this.onMeta(this.meta); }));

@@ -35,11 +35,12 @@
     <div class="modes">
       <button class="mode" id="btnResume" hidden><b>▶ 이어하기</b><small></small></button>
       <button class="mode pic" id="btnSolo"><img src="assets/ui/mode_solo.png" alt=""><b>01 · 1인 도전</b><small>오답·시간 경과로 방해물 등장, 정답으로 정화!</small></button>
-      <button class="mode pic" id="btnMulti"><img src="assets/ui/mode_multi.png" alt=""><b>02 · 대전 참가</b><small>방 번호로 참가 · 2~4명</small></button>
+      <button class="mode pic" id="btnMulti"><img src="assets/ui/mode_multi.png" alt=""><b>02 · 대전 참가</b><small>반 전체 입장 · 4명씩 자동 팀</small></button>
       <button class="mode pic" id="btnPractice"><img src="assets/ui/mode_practice.png" alt=""><b>연습</b><small>지역을 골라 연습 · 궤적 안내 · 기록 없음 (기본 방해물 없음)</small></button>
     </div>
     <div class="row">
       <button class="ghost" id="btnBoard">🏅 기록 (3가지 랭킹)</button>
+      <button class="ghost" id="btnPw" hidden>🔑 비밀번호 바꾸기</button>
       <button class="ghost" id="btnBook">📖 도감 · 업적 · 치장</button>
       <button class="ghost" id="btnPrefs">⚙ 설정</button>
     </div>
@@ -48,8 +49,8 @@
   <!-- 대전 참가 -->
   <section class="screen panel" id="join" hidden>
     <h2>대전 참가</h2>
-    <p>선생님이 알려 준 방 번호 4자리를 넣어요.</p>
-    <div class="row"><input id="roomCode" inputmode="numeric" maxlength="4" placeholder="0000" class="code"><button class="primary" id="btnJoin">참가</button></div>
+    <p>방 번호는 필요 없어요. 반 친구들이 모두 들어오면 선생님이 <b>4명씩 팀</b>을 자동으로 짜 줘요.</p>
+    <div class="joinwait"><b id="joinState">반 대전에 들어가는 중…</b><p class="muted" id="joinInfo"></p></div>
     <p class="err" id="roomMsg"></p>
     <h3>방 없이 연습 로봇과 겨루기</h3>
     <div class="row"><button class="ghost" data-bots="1">로봇 1명</button><button class="ghost" data-bots="2">로봇 2명</button><button class="ghost" data-bots="3">로봇 3명</button></div>
